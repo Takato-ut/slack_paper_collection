@@ -1,0 +1,38 @@
+name: OA PDF Downloader
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'   # 30分ごと（GitHub側の都合で遅れることがある）
+  workflow_dispatch:
+    inputs:
+      channel_id:
+        description: "テスト用チャンネルID（空欄なら本番チャンネル）"
+        required: false
+
+concurrency:
+  group: oa-download
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    # 定期実行は、リポジトリ変数 OA_DOWNLOAD_ENABLED が true のときだけ動く
+    if: github.event_name == 'workflow_dispatch' || vars.OA_DOWNLOAD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - run: pip install requests pymupdf
+
+      - name: Attach PDFs
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL_ID: ${{ inputs.channel_id || secrets.SLACK_CHANNEL_ID }}
+          UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+        run: python scripts/reaction_downloader.py
