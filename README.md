@@ -6,7 +6,7 @@
 
 ### 概要
 
-PubMedのキーワード検索と指定論文の引用追跡を組み合わせ、新着論文をSlackに通知しNotionに自動登録するBotです。平日毎日10:00 JSTに自動実行されます。
+PubMedのキーワード検索と指定論文の引用追跡を組み合わせ、新着論文をSlackに通知しNotionに自動登録するBotです。月・水・金の朝（8:35 JST 予定。GitHub側の都合で数時間遅れることがあります）に自動実行されます。📥リアクションを付けた論文は、オープンアクセス版のPDFをスレッドに添付します。
 
 ---
 
@@ -15,7 +15,10 @@ PubMedのキーワード検索と指定論文の引用追跡を組み合わせ�
 ```
 .
 ├── scripts/
-│   └── slack_paper_bot.py       # メインスクリプト
+│   ├── slack_paper_bot.py       # 論文の収集と通知
+│   ├── reaction_downloader.py   # 📥の付いた通知にPDFを添付
+│   ├── oa_fetch.py              # OA版PDFの検索と取得
+│   └── fix_notion_doi.py        # NotionのDOI修正（手動）
 ├── data/
 │   ├── keywords.json            # 検索キーワード一覧
 │   ├── watch_papers.json        # 引用追跡対象の論文一覧
@@ -23,7 +26,9 @@ PubMedのキーワード検索と指定論文の引用追跡を組み合わせ�
 │   └── notion_database_id.txt   # NotionデータベースID（自動生成）
 └── .github/
     └── workflows/
-        └── slack_paper_bot.yml  # GitHub Actionsワークフロー
+        ├── slack_paper_bot.yml  # 収集と通知
+        ├── oa_download.yml      # PDF添付
+        └── fix_notion_doi.yml   # DOI修正
 ```
 
 ---
@@ -70,6 +75,30 @@ PubMedのキーワード検索と指定論文の引用追跡を組み合わせ�
 
 ---
 
+### PDFの自動添付（📥）
+
+通知の親メッセージに 📥（`:inbox_tray:`）を付けると、次の確認のときに処理されます。
+
+| Botの反応 | 意味 |
+|---|---|
+| ✅ とPDF | 添付できた |
+| ⚠️ と返信 | OA版を取得できなかった。返信のリンクから確認する（Botの⚠️を外すと再試行） |
+
+- 対象は過去90日の通知です。1回の実行で10件まで処理します。
+- 取得元はPMCのOAデータとOpenAlexです（`UNPAYWALL_EMAIL` を登録するとUnpaywallも使います）。出版社が自動アクセスを拒むものは取得できません。
+- 題名がPDFの冒頭と一致しないものは添付しません。プレプリント版はファイル名に `_preprint` が付きます。
+- Slack Appの Bot Token Scopes: `chat:write`, `files:write`, `reactions:read`, `reactions:write`, `channels:history`（非公開チャンネルは `groups:history`）。変更後は再インストールが必要です。
+- 定期実行（30分ごと。遅れることがあります）は、リポジトリ変数 `OA_DOWNLOAD_ENABLED` が `true` のときだけ動きます。止めるには `false` にします。
+- すぐ実行するには、Actionsの `OA PDF Downloader` →「Run workflow」を使います。
+
+---
+
+### DOIの修正
+
+以前の版は参考文献のDOIを登録することがありました。Actionsの `Fix Notion DOI` でNotionのDOIを直せます。`apply` をオフで実行して一覧を確認してから、オンで実行します。Slackに投稿済みのメッセージは直りません。ログは公開されます。
+
+---
+
 ### GitHub Secretsの設定
 
 | Secret名 | 内容 |
@@ -92,7 +121,7 @@ GitHubリポジトリの「Actions」タブ →「Slack Paper Bot」→「Run wo
 `.github/workflows/slack_paper_bot.yml` の `cron` を編集してください。
 
 ```yaml
-- cron: '0 1 * * 1,3,5'  # 月・水・金 10:00 JST（月曜は土日分も収集）
+- cron: '35 23 * * 0,2,4'  # 月・水・金 8:35 JST（月曜は土日分も収集）
 ```
 
 ---
@@ -115,7 +144,7 @@ pmids = search_pubmed(keyword, days=2)  # 直近2日（デフォルト）
 
 ### Overview
 
-This bot automatically collects new papers via PubMed keyword search and citation tracking of specified papers. Results are posted to Slack and registered in Notion. It runs automatically every weekday at 10:00 JST.
+This bot automatically collects new papers via PubMed keyword search and citation tracking of specified papers. Results are posted to Slack and registered in Notion. It runs on Monday, Wednesday and Friday mornings (scheduled for 8:35 JST; GitHub may delay it by a few hours). When you add an 📥 reaction to a notification, the open access PDF is attached to its thread.
 
 ---
 
@@ -124,7 +153,10 @@ This bot automatically collects new papers via PubMed keyword search and citatio
 ```
 .
 ├── scripts/
-│   └── slack_paper_bot.py       # Main script
+│   ├── slack_paper_bot.py       # Collects and posts papers
+│   ├── reaction_downloader.py   # Attaches PDFs to 📥 notifications
+│   ├── oa_fetch.py              # Finds and downloads OA PDFs
+│   └── fix_notion_doi.py        # Fixes DOIs in Notion (manual)
 ├── data/
 │   ├── keywords.json            # Search keyword list
 │   ├── watch_papers.json        # Papers to track citations for
@@ -132,7 +164,9 @@ This bot automatically collects new papers via PubMed keyword search and citatio
 │   └── notion_database_id.txt   # Notion database ID (auto-generated)
 └── .github/
     └── workflows/
-        └── slack_paper_bot.yml  # GitHub Actions workflow
+        ├── slack_paper_bot.yml  # Collection and posting
+        ├── oa_download.yml      # PDF attachment
+        └── fix_notion_doi.yml   # DOI fix
 ```
 
 ---
@@ -179,6 +213,30 @@ Edit `data/watch_papers.json`.
 
 ---
 
+### PDF attachment (📥)
+
+Add an 📥 (`:inbox_tray:`) reaction to a notification (the parent message) and it is handled at the next check.
+
+| Bot response | Meaning |
+|---|---|
+| ✅ and a PDF | Attached |
+| ⚠️ and a reply | No OA copy could be fetched; use the link (remove the bot's ⚠️ to retry) |
+
+- Covers notifications from the last 90 days, up to 10 per run.
+- Sources are the PMC open data and OpenAlex (plus Unpaywall if `UNPAYWALL_EMAIL` is set). Publishers that block automated access cannot be fetched.
+- A PDF whose first pages do not contain the title is not attached. Preprints have `_preprint` in the file name.
+- Bot Token Scopes: `chat:write`, `files:write`, `reactions:read`, `reactions:write`, `channels:history` (`groups:history` for private channels). Reinstall the app after changing them.
+- The schedule (every 30 minutes, possibly delayed) runs only while the repository variable `OA_DOWNLOAD_ENABLED` is `true`; set it to `false` to stop.
+- To run it now: Actions →「OA PDF Downloader」→「Run workflow」.
+
+---
+
+### Fixing DOIs
+
+Earlier versions could register a DOI taken from the reference list. The `Fix Notion DOI` workflow corrects Notion: run it with `apply` off, check the list, then run it with `apply` on. Messages already posted to Slack are not changed. The log is public.
+
+---
+
 ### GitHub Secrets
 
 | Secret | Description |
@@ -201,7 +259,7 @@ Go to the「Actions」tab in your GitHub repository →「Slack Paper Bot」→�
 Edit the `cron` expression in `.github/workflows/slack_paper_bot.yml`.
 
 ```yaml
-- cron: '0 1 * * 1,3,5'  # Mon/Wed/Fri at 10:00 JST (Monday covers the weekend)
+- cron: '35 23 * * 0,2,4'  # Mon/Wed/Fri at 8:35 JST (Monday covers the weekend)
 ```
 
 ---
