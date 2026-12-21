@@ -1,3 +1,4 @@
+import datetime
 import os
 import json
 import requests
@@ -207,6 +208,64 @@ def fetch_papers(pmids: list[str]) -> list[dict]:
     return papers
 
 
+# ── 引用追跡 (Semantic Scholar) ─────────────────────────────
+
+def get_with_retry(url: str, params: dict, retries: int = 5) -> requests.Response:
+    """アクセス過多(429)とサーバーエラー(5xx)は、待ち時間を延ばしながら再試行する"""
+    for attempt in range(retries):
+        r = requests.get(url, params=params, timeout=30)
+        if r.status_code != 429 and r.status_code < 500:
+            break
+        if attempt < retries - 1:
+            time.sleep(5 * 2 ** attempt)
+    r.raise_for_status()
+    return r
+
+
+def fetch_citing_papers(doi: str, days: int = 120) -> list[dict]:
+    """指定DOIを引用していて、直近 days 日以内に出版された論文を返す"""
+    if not doi:
+        return []
+
+    since = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    url = f"{SEMANTIC_SCHOLAR_API}/paper/DOI:{doi}/citations"
+    fields = "title,authors,externalIds,publicationDate,journal,venue,abstract"
+
+    recent = []
+    offset = 0
+    while offset is not None:
+        data = get_with_retry(url, {"fields": fields, "offset": offset, "limit": 1000}).json()
+        for item in data.get("data") or []:
+            paper = item.get("citingPaper") or {}
+            if (paper.get("publicationDate") or "") >= since and paper.get("title"):
+                recent.append(paper)
+        offset = data.get("next")
+
+    # PubMed収録分はキーワード検索と同じ形式でPubMedから取得する
+    pmids = [p["externalIds"]["PubMed"] for p in recent if (p.get("externalIds") or {}).get("PubMed")]
+    papers = fetch_papers(pmids)
+    found = {p["pmid"] for p in papers}
+
+    # PubMedにない論文はSemantic Scholarの情報を使う
+    for p in recent:
+        ids = p.get("externalIds") or {}
+        if ids.get("PubMed") in found or not ids.get("DOI"):
+            continue
+        names = [a.get("name", "") for a in p.get("authors") or []]
+        authors = ", ".join(names[:3]) + (" et al." if len(names) > 3 else "")
+        papers.append({
+            "pmid": "",
+            "title": p["title"],
+            "authors": authors or "(著者不明)",
+            "journal": (p.get("journal") or {}).get("name") or p.get("venue") or "",
+            "doi": ids["DOI"],
+            "abstract": p.get("abstract") or "(Abstract取得できませんでした)",
+            "pub_date": p["publicationDate"],
+        })
+
+    return papers
+
+
 # ── 通知・登録 ──────────────────────────────────────────────
 
 def post_to_slack(paper: dict, cite_source: str = "") -> None:
@@ -292,7 +351,7 @@ def add_to_notion(db_id: str, paper: dict, keywords: list[str]) -> None:
                 "rich_text": [{"text": {"content": paper.get("journal", "")}}]
             },
             "Keywords": {
-                "multi_select": [{"name": kw} for kw in keywords]
+                "multi_select": [{"name": kw.replace(",", "")} for kw in keywords]
             },
             "Published": {"date": {"start": pub_date}} if pub_date else {"date": None},
             "DOI": {"url": doi_url},
@@ -341,8 +400,7 @@ def main() -> None:
 
     # ── キーワード検索 ──
     # 月曜日は土日分をカバーするため3日、それ以外は2日
-    import datetime as dt
-    days = 3 if dt.datetime.utcnow().weekday() == 0 else 2
+    days = 3 if datetime.datetime.utcnow().weekday() == 0 else 2
 
     pmid_to_keywords: dict[str, list[str]] = {}
     for keyword in keywords:
@@ -361,12 +419,17 @@ def main() -> None:
         doi = wp.get("doi", "")
         label = wp.get("title", doi)
         print(f"引用追跡中: {label}")
-        citing = fetch_citing_papers(doi, days=120)
+        try:
+            citing = fetch_citing_papers(doi, days=120)
+        except (requests.RequestException, ET.ParseError) as e:
+            # 1件の失敗で通知全体を止めず、Actionsの画面に警告を出す
+            print(f"::warning::引用追跡に失敗しました: {label}: {e}")
+            citing = []
         for paper in citing:
             pmid = paper["pmid"]
             # PubMed IDがある場合は重複チェック、ない場合はDOIで管理
             key = pmid if pmid else f"doi:{paper['doi']}"
-            if key not in posted:
+            if key not in posted and pmid not in new_pmids:
                 paper["_cite_source"] = label
                 citation_papers.append(paper)
                 posted.add(key)
