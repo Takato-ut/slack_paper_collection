@@ -162,7 +162,7 @@ def fetch_papers(pmids: list[str]) -> list[dict]:
 
         # DOI
         doi = ""
-        for id_el in article.findall(".//ArticleId"):
+        for id_el in article.findall("./PubmedData/ArticleIdList/ArticleId"):
             if id_el.get("IdType") == "doi":
                 doi = id_el.text or ""
 
