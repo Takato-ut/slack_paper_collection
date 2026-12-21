@@ -268,6 +268,23 @@ def fetch_citing_papers(doi: str, days: int = 120) -> list[dict]:
 
 # ── 通知・登録 ──────────────────────────────────────────────
 
+def add_download_button(ts: str) -> None:
+    """押すだけでPDFを依頼できるように、📥を最初から付けておく（失敗しても通知は続ける）"""
+    try:
+        r = requests.post(
+            "https://slack.com/api/reactions.add",
+            headers=SLACK_HEADERS,
+            json={"channel": SLACK_CHANNEL_ID, "timestamp": ts, "name": "inbox_tray"},
+            timeout=10,
+        )
+        r.raise_for_status()
+        data = r.json()
+        if not data.get("ok"):
+            print(f"::warning::📥を付けられませんでした: {data.get('error')}")
+    except requests.RequestException as e:
+        print(f"::warning::📥を付けられませんでした: {e}")
+
+
 def post_to_slack(paper: dict, cite_source: str = "") -> None:
     """メインメッセージを投稿し、Abstractをスレッドに投稿する"""
     pubmed_url = f"https://pubmed.ncbi.nlm.nih.gov/{paper['pmid']}/" if paper["pmid"] else ""
@@ -311,6 +328,8 @@ def post_to_slack(paper: dict, cite_source: str = "") -> None:
     data = r.json()
     if not data.get("ok"):
         raise RuntimeError(f"Slack API エラー: {data.get('error')}")
+
+    add_download_button(data["ts"])
 
     # ── スレッドにAbstractを投稿 ──
     abstract = paper.get("abstract", "")

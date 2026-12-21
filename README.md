@@ -77,7 +77,7 @@ PubMedのキーワード検索と指定論文の引用追跡を組み合わせ�
 
 ### PDFの自動添付（📥）
 
-通知の親メッセージに 📥（`:inbox_tray:`）を付けると、次の確認のときに処理されます。
+Botは通知に 📥（`:inbox_tray:`）を最初から付けています。通知の親メッセージの📥を押すと、次の確認のときに処理されます（Botの📥だけの通知は処理しません）。
 
 | Botの反応 | 意味 |
 |---|---|
@@ -215,7 +215,7 @@ Edit `data/watch_papers.json`.
 
 ### PDF attachment (📥)
 
-Add an 📥 (`:inbox_tray:`) reaction to a notification (the parent message) and it is handled at the next check.
+The bot adds 📥 (`:inbox_tray:`) to each notification. Click it on a notification (the parent message) and it is handled at the next check; the bot's own 📥 alone does nothing.
 
 | Bot response | Meaning |
 |---|---|

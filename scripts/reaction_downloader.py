@@ -41,7 +41,7 @@ def slack(method: str, **params) -> dict:
 
 
 def pending_messages(bot_user_id: str) -> list[dict]:
-    """📥があり、まだ処理していないBot自身の通知"""
+    """誰かが📥を押していて、まだ処理していないBot自身の通知"""
     found, cursor = [], ""
     oldest = time.time() - LOOKBACK_DAYS * 86400
     while True:
@@ -52,7 +52,9 @@ def pending_messages(bot_user_id: str) -> list[dict]:
                 continue
             reactions = {r["name"]: r.get("users", []) for r in msg.get("reactions", [])}
             handled = any(bot_user_id in reactions.get(name, []) for name in (DONE, UNAVAILABLE))
-            if TRIGGER in reactions and not handled:
+            # Botが最初に付けた📥は数えない
+            requested = any(user != bot_user_id for user in reactions.get(TRIGGER, []))
+            if requested and not handled:
                 found.append(msg)
         cursor = data.get("response_metadata", {}).get("next_cursor", "")
         if not cursor:
