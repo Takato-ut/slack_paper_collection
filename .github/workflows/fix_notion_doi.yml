@@ -1,0 +1,27 @@
+name: Fix Notion DOI
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "実際に書き換える（オフなら一覧を出すだけ）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - name: Fix DOI
+        env:
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+          NOTION_DATABASE_ID: "34468fa947ec8172ac5ee77c83190d83"
+        run: python scripts/fix_notion_doi.py ${{ inputs.apply && '--apply' || '' }}
