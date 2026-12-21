@@ -82,7 +82,7 @@ Botは通知に 📥（`:inbox_tray:`）を最初から付けています。通�
 | Botの反応 | 意味 |
 |---|---|
 | ✅ とPDF | 添付できた |
-| ⚠️ と返信 | OA版を取得できなかった。返信のリンクから確認する（Botの⚠️を外すと再試行） |
+| ⚠️ と返信 | OA版を取得できなかった。返信のリンクから確認する（自動の再試行はしない） |
 
 - 対象は過去90日の通知です。1回の実行で10件まで処理します。
 - 取得元はPMCのOAデータとOpenAlexです（`UNPAYWALL_EMAIL` を登録するとUnpaywallも使います）。出版社が自動アクセスを拒むものは取得できません。
@@ -220,7 +220,7 @@ The bot adds 📥 (`:inbox_tray:`) to each notification. Click it on a notificat
 | Bot response | Meaning |
 |---|---|
 | ✅ and a PDF | Attached |
-| ⚠️ and a reply | No OA copy could be fetched; use the link (remove the bot's ⚠️ to retry) |
+| ⚠️ and a reply | No OA copy could be fetched; use the link (not retried automatically) |
 
 - Covers notifications from the last 90 days, up to 10 per run.
 - Sources are the PMC open data and OpenAlex (plus Unpaywall if `UNPAYWALL_EMAIL` is set). Publishers that block automated access cannot be fetched.
