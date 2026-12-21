@@ -18,7 +18,7 @@ SLACK_CHANNEL_ID = os.environ["SLACK_CHANNEL_ID"]
 TRIGGER = "inbox_tray"
 DONE = "white_check_mark"
 UNAVAILABLE = "warning"
-LOOKBACK_DAYS = 14
+LOOKBACK_DAYS = 90
 MAX_PER_RUN = 10
 
 
