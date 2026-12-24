@@ -222,6 +222,18 @@ def get_with_retry(url: str, params: dict, retries: int = 5) -> requests.Respons
     return r
 
 
+def fetch_openalex_abstract(doi: str) -> str:
+    """OpenAlexからAbstractを取得する（取れなければ空文字）"""
+    try:
+        r = get_with_retry(f"https://api.openalex.org/works/doi:{doi}", {}, retries=3)
+        index = r.json().get("abstract_inverted_index") or {}
+    except (requests.RequestException, ValueError):
+        return ""
+    # {単語: [出現位置, ...]} の形なので、位置順に並べ直す
+    words = sorted((pos, word) for word, places in index.items() for pos in places)
+    return " ".join(word for _, word in words)
+
+
 def fetch_citing_papers(doi: str, days: int = 120) -> list[dict]:
     """指定DOIを引用していて、直近 days 日以内に出版された論文を返す"""
     if not doi:
@@ -259,7 +271,7 @@ def fetch_citing_papers(doi: str, days: int = 120) -> list[dict]:
             "authors": authors or "(著者不明)",
             "journal": (p.get("journal") or {}).get("name") or p.get("venue") or "",
             "doi": ids["DOI"],
-            "abstract": p.get("abstract") or "(Abstract取得できませんでした)",
+            "abstract": p.get("abstract") or fetch_openalex_abstract(ids["DOI"]) or "(Abstract取得できませんでした)",
             "pub_date": p["publicationDate"],
         })
 
@@ -285,14 +297,15 @@ def add_download_button(ts: str) -> None:
         print(f"::warning::📥を付けられませんでした: {e}")
 
 
-def post_to_slack(paper: dict, cite_source: str = "") -> None:
+def post_to_slack(paper: dict, cite_sources: list[str] | None = None) -> None:
     """メインメッセージを投稿し、Abstractをスレッドに投稿する"""
     pubmed_url = f"https://pubmed.ncbi.nlm.nih.gov/{paper['pmid']}/" if paper["pmid"] else ""
     doi_text = f"DOI: {paper['doi']}  |  " if paper["doi"] else ""
     link_text = f"<{pubmed_url}|PubMedで開く>" if pubmed_url else (f"https://doi.org/{paper['doi']}" if paper["doi"] else "")
 
     title_line = f"*<{pubmed_url}|{paper['title']}>*" if pubmed_url else f"*{paper['title']}*"
-    cite_line = f"\n📎 引用元: _{cite_source}_" if cite_source else ""
+    # 古い引用元の名前は親メッセージに出さず、スレッドに書く
+    cite_line = "\n📎 引用追跡で検出" if cite_sources else ""
 
     # ── メインメッセージ ──
     main_blocks = [
@@ -331,20 +344,23 @@ def post_to_slack(paper: dict, cite_source: str = "") -> None:
 
     add_download_button(data["ts"])
 
-    # ── スレッドにAbstractを投稿 ──
+    # ── スレッドに引用元とAbstractを投稿 ──
     abstract = paper.get("abstract", "")
-    if abstract and abstract != "(Abstract取得できませんでした)":
-        thread_ts = data["ts"]
-        requests.post(
-            SLACK_POST_URL,
-            headers=SLACK_HEADERS,
-            json={
-                "channel": SLACK_CHANNEL_ID,
-                "thread_ts": thread_ts,
-                "text": f"*Abstract*\n{abstract}",
-            },
-            timeout=10,
-        ).raise_for_status()
+    if not abstract or abstract == "(Abstract取得できませんでした)":
+        abstract = "取得できませんでした。リンク先で確認してください。"
+    reply = f"*Abstract*\n{abstract}"
+    if cite_sources:
+        listed = "\n".join(f"• _{source}_" for source in cite_sources)
+        reply = f"📎 この論文が引用している論文:\n{listed}\n\n{reply}"
+    r = requests.post(
+        SLACK_POST_URL,
+        headers=SLACK_HEADERS,
+        json={"channel": SLACK_CHANNEL_ID, "thread_ts": data["ts"], "text": reply},
+        timeout=10,
+    )
+    r.raise_for_status()
+    if not r.json().get("ok"):
+        print(f"::warning::Abstractを投稿できませんでした: {r.json().get('error')}")
 
 
 def add_to_notion(db_id: str, paper: dict, keywords: list[str]) -> None:
@@ -434,6 +450,7 @@ def main() -> None:
 
     # ── 引用追跡 ──
     citation_papers: list[dict] = []
+    cite_sources: dict[str, list[str]] = {}  # 論文ごとの引用元（複数あればすべて残す）
     for wp in watch_papers:
         doi = wp.get("doi", "")
         label = wp.get("title", doi)
@@ -448,10 +465,14 @@ def main() -> None:
             pmid = paper["pmid"]
             # PubMed IDがある場合は重複チェック、ない場合はDOIで管理
             key = pmid if pmid else f"doi:{paper['doi']}"
-            if key not in posted and pmid not in new_pmids:
-                paper["_cite_source"] = label
+            if key not in cite_sources and pmid not in new_pmids:
+                if key in posted:
+                    continue
                 citation_papers.append(paper)
                 posted.add(key)
+            sources = cite_sources.setdefault(key, [])
+            if label not in sources:
+                sources.append(label)
         time.sleep(0.5)
 
     print(f"引用新着: {len(citation_papers)} 件")
@@ -474,9 +495,10 @@ def main() -> None:
     if new_pmids:
         papers = fetch_papers(new_pmids)
         for paper in papers:
-            post_to_slack(paper)
+            sources = cite_sources.get(paper["pmid"], [])
+            post_to_slack(paper, sources)
             time.sleep(0.5)
-            kws = pmid_to_keywords.get(paper["pmid"], [])
+            kws = pmid_to_keywords.get(paper["pmid"], []) + [f"引用: {s}" for s in sources]
             add_to_notion(notion_db_id, paper, kws)
             time.sleep(0.5)
             posted.add(paper["pmid"])
@@ -484,10 +506,10 @@ def main() -> None:
 
     # 引用論文
     for paper in citation_papers:
-        cite_source = paper.pop("_cite_source", "")
-        post_to_slack(paper, cite_source=cite_source)
+        sources = cite_sources[paper["pmid"] or f"doi:{paper['doi']}"]
+        post_to_slack(paper, sources)
         time.sleep(0.5)
-        add_to_notion(notion_db_id, paper, [f"引用: {cite_source}"])
+        add_to_notion(notion_db_id, paper, [f"引用: {s}" for s in sources])
         time.sleep(0.5)
         print(f"  完了(引用): {paper['title'][:50]}")
 

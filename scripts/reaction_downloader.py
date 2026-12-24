@@ -78,7 +78,7 @@ def paper_title(msg: dict) -> str:
     blocks = msg.get("blocks") or [{}]
     line = blocks[0].get("text", {}).get("text", "").split("*\n")[0]
     line = re.sub(r"^\*(<[^|>]*\|)?", "", line)
-    return html.unescape(re.sub(r">?\*$", "", line))
+    return html.unescape(re.sub(r">?\*?$", "", line))
 
 
 def upload_pdf(pdf: bytes, filename: str, thread_ts: str) -> None:
